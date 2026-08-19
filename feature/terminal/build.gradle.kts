@@ -14,6 +14,7 @@ android {
 dependencies {
     api(project(":core:model"))
     api(project(":data:market"))
+    implementation(project(":core:preferences"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

@@ -59,6 +59,10 @@ app/build/outputs/apk/debug/app-debug.apk
 
 Open the latest successful **Android APK Build** workflow run and download the `ramazan-flow-debug-*` artifact.
 
+## Product roadmap
+
+Android-native adaptation notes and prioritized development ideas are documented in [`ANDROID_PRODUCT_ROADMAP.md`](ANDROID_PRODUCT_ROADMAP.md).
+
 ## Security and product scope
 
 - No API keys are required for public market data.

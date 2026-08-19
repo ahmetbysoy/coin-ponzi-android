@@ -21,19 +21,27 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,9 +49,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ramazanflow.core.model.ConnectionState
 import com.ramazanflow.core.model.ConnectionStatus
+import com.ramazanflow.core.model.DataFreshness
+import com.ramazanflow.core.model.InterfaceDensity
+import com.ramazanflow.core.model.MotionPreference
 import com.ramazanflow.core.model.NormalizedTrade
 import com.ramazanflow.core.model.SummaryBucket
 import com.ramazanflow.core.model.TerminalUiState
+import com.ramazanflow.core.model.UiPreferences
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -53,13 +65,24 @@ private enum class TerminalDestination(val label: String, val glyph: String) {
     FLOW("Flow", "▥"),
     TAPE("Tape", "≡"),
     SOURCES("Sources", "●"),
+    MORE("More", "⚙"),
 }
 
 @Composable
 fun TerminalRoute(viewModel: TerminalViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     RamazanFlowTheme {
-        TerminalScreen(state, viewModel::toggle, viewModel::setTimeframe)
+        MeaningfulHapticFeedback(state)
+        TerminalScreen(
+            state = state,
+            onToggle = viewModel::toggle,
+            onTimeframe = viewModel::setTimeframe,
+            onHaptics = viewModel::setHaptics,
+            onMotion = viewModel::setMotion,
+            onDensity = viewModel::setDensity,
+            onSignificantOnly = viewModel::setSignificantUpdatesOnly,
+            onResetPreferences = viewModel::resetPreferences,
+        )
     }
 }
 
@@ -68,9 +91,15 @@ private fun TerminalScreen(
     state: TerminalUiState,
     onToggle: () -> Unit,
     onTimeframe: (Int) -> Unit,
+    onHaptics: (Boolean) -> Unit,
+    onMotion: (MotionPreference) -> Unit,
+    onDensity: (InterfaceDensity) -> Unit,
+    onSignificantOnly: (Boolean) -> Unit,
+    onResetPreferences: () -> Unit,
 ) {
     var destinationIndex by rememberSaveable { mutableIntStateOf(0) }
     val destination = TerminalDestination.entries[destinationIndex]
+    val reducedMotion = state.preferences.motion == MotionPreference.REDUCED
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -89,12 +118,21 @@ private fun TerminalScreen(
                 .background(TerminalBackground),
         ) {
             Header(state, onToggle)
+            FreshnessBanner(state.freshness)
             Box(Modifier.weight(1f)) {
                 when (destination) {
-                    TerminalDestination.OVERVIEW -> OverviewPage(state, onTimeframe)
-                    TerminalDestination.FLOW -> FlowPage(state, onTimeframe)
+                    TerminalDestination.OVERVIEW -> OverviewPage(state, onTimeframe, reducedMotion)
+                    TerminalDestination.FLOW -> FlowPage(state, onTimeframe, reducedMotion)
                     TerminalDestination.TAPE -> TapePage(state.market.tape)
                     TerminalDestination.SOURCES -> SourcesPage(state)
+                    TerminalDestination.MORE -> SettingsPage(
+                        preferences = state.preferences,
+                        onHaptics = onHaptics,
+                        onMotion = onMotion,
+                        onDensity = onDensity,
+                        onSignificantOnly = onSignificantOnly,
+                        onReset = onResetPreferences,
+                    )
                 }
             }
         }
@@ -141,19 +179,178 @@ private fun BottomToolbar(selectedIndex: Int, onSelected: (Int) -> Unit) {
 }
 
 @Composable
-private fun OverviewPage(state: TerminalUiState, onTimeframe: (Int) -> Unit) {
+private fun MeaningfulHapticFeedback(state: TerminalUiState) {
+    val haptic = LocalHapticFeedback.current
+    val latest = state.market.tape.firstOrNull()
+    val latestKey = latest?.let { "${it.source}:${it.id}" }
+    var previousKey by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(latestKey) {
+        val previous = previousKey
+        previousKey = latestKey
+        if (previous == null || latest == null || !state.preferences.hapticsEnabled) return@LaunchedEffect
+        val thresholdUsd = if (state.preferences.significantUpdatesOnly) {
+            state.preferences.whaleThresholdUsd
+        } else {
+            50_000L
+        }
+        if (latest.quoteMicros >= thresholdUsd * 1_000_000L) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+}
+
+@Composable
+private fun FreshnessBanner(freshness: DataFreshness) {
+    if (freshness == DataFreshness.LIVE) return
+    val (message, color) = when (freshness) {
+        DataFreshness.CONNECTING -> "Piyasa akışına bağlanılıyor" to TerminalViolet
+        DataFreshness.DELAYED -> "Piyasa verisi gecikmeli" to Color(0xFFF1C982)
+        DataFreshness.STALE -> "Piyasa verisi güncel değil" to TerminalSell
+        DataFreshness.OFFLINE -> "Canlı veri akışı durduruldu" to TerminalMuted
+        DataFreshness.UNKNOWN -> "Piyasa verisi bekleniyor" to TerminalMuted
+        DataFreshness.LIVE -> return
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(color.copy(alpha = .12f))
+            .semantics {
+                liveRegion = if (freshness == DataFreshness.STALE) LiveRegionMode.Assertive else LiveRegionMode.Polite
+            }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(7.dp).height(7.dp).background(color, RoundedCornerShape(50)))
+        Spacer(Modifier.width(9.dp))
+        Text(message, color = color, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun SettingsPage(
+    preferences: UiPreferences,
+    onHaptics: (Boolean) -> Unit,
+    onMotion: (MotionPreference) -> Unit,
+    onDensity: (InterfaceDensity) -> Unit,
+    onSignificantOnly: (Boolean) -> Unit,
+    onReset: () -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize().background(TerminalPanel)) {
+        item { SectionTitle("TERMINAL PREFERENCES", "Interface & feedback") }
+        item {
+            SettingSwitch(
+                title = "Haptic feedback",
+                description = "Yalnız anlamlı büyük işlemlerde titreşim üretir.",
+                checked = preferences.hapticsEnabled,
+                onChecked = onHaptics,
+            )
+        }
+        item {
+            SettingSwitch(
+                title = "Significant updates only",
+                description = "Feedback sıklığını whale eşiğiyle sınırlar.",
+                checked = preferences.significantUpdatesOnly,
+                onChecked = onSignificantOnly,
+            )
+        }
+        item {
+            ChoiceSetting(
+                title = "Motion",
+                description = "Reduced seçeneği Canvas interpolasyonunu kapatır.",
+                values = MotionPreference.entries,
+                selected = preferences.motion,
+                label = { it.name.lowercase().replaceFirstChar { character -> character.uppercase() } },
+                onSelected = onMotion,
+            )
+        }
+        item {
+            ChoiceSetting(
+                title = "Interface density",
+                description = "Canlı veri ekranındaki bilgi yoğunluğu tercihi.",
+                values = InterfaceDensity.entries,
+                selected = preferences.density,
+                label = { it.name.lowercase().replaceFirstChar { character -> character.uppercase() } },
+                onSelected = onDensity,
+            )
+        }
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Whale threshold", color = TerminalMuted, fontSize = 9.sp)
+                Text(formatUsd(preferences.whaleThresholdUsd * 1_000_000L), fontFamily = FontFamily.Monospace, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("DataStore içinde kalıcı olarak saklanır.", color = TerminalMuted, fontSize = 9.sp)
+            }
+        }
+        item {
+            TextButton(onClick = onReset, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
+                Text("RESET PREFERENCES", color = TerminalSell, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitch(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(description, color = TerminalMuted, fontSize = 9.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onChecked)
+    }
+    HorizontalDivider(color = TerminalLine)
+}
+
+@Composable
+private fun <T> ChoiceSetting(
+    title: String,
+    description: String,
+    values: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelected: (T) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp)) {
+        Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(description, color = TerminalMuted, fontSize = 9.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            values.forEach { value ->
+                TextButton(
+                    onClick = { onSelected(value) },
+                    modifier = Modifier
+                        .background(
+                            if (value == selected) TerminalViolet.copy(alpha = .14f) else TerminalBackground,
+                            RoundedCornerShape(4.dp),
+                        )
+                        .weight(1f),
+                ) {
+                    Text(label(value), color = if (value == selected) TerminalViolet else TerminalMuted, fontSize = 9.sp)
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = TerminalLine)
+}
+
+@Composable
+private fun OverviewPage(state: TerminalUiState, onTimeframe: (Int) -> Unit, reducedMotion: Boolean) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { PriceHero(state) }
         item { Metrics(state) }
         item { ProfileHeader(state, onTimeframe, title = "Market pulse") }
-        item { MicroSizeProfileCanvas(state.market.microSizeProfile, Modifier.height(300.dp)) }
+        item { MicroSizeProfileCanvas(state.market.microSizeProfile, Modifier.height(300.dp), reducedMotion) }
         item { SourceStrip(state.sources) }
         item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
 @Composable
-private fun FlowPage(state: TerminalUiState, onTimeframe: (Int) -> Unit) {
+private fun FlowPage(state: TerminalUiState, onTimeframe: (Int) -> Unit, reducedMotion: Boolean) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         ProfileHeader(state, onTimeframe, title = "Aggressive order flow")
@@ -182,7 +379,7 @@ private fun FlowPage(state: TerminalUiState, onTimeframe: (Int) -> Unit) {
         when (selectedTab) {
             0 -> LazyColumn(Modifier.fillMaxSize()) {
                 item { FlowLegend() }
-                item { MicroSizeProfileCanvas(state.market.microSizeProfile) }
+                item { MicroSizeProfileCanvas(state.market.microSizeProfile, reducedMotion = reducedMotion) }
                 item { FlowFooter(state) }
             }
             else -> SummaryTierList(state.market.summaryProfile)

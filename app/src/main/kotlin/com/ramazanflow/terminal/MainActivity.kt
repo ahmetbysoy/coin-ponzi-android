@@ -10,7 +10,8 @@ import com.ramazanflow.feature.terminal.TerminalViewModel
 
 class MainActivity : ComponentActivity() {
     private val terminalViewModel: TerminalViewModel by viewModels {
-        TerminalViewModel.Factory((application as CoinPonziApp).container.marketRepository)
+        val container = (application as CoinPonziApp).container
+        TerminalViewModel.Factory(container.marketRepository, container.preferences)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

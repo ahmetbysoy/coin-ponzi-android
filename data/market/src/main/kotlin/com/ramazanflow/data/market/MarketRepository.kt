@@ -48,7 +48,13 @@ class MarketRepository(
         val sourceFlow = combine(adapters.map { it.status }) { values -> values.toList() }
         appScope.launch {
             combine(analytics.snapshot, sourceFlow, _health, _running) { market, sources, health, running ->
-                TerminalUiState(market, sources, health, running)
+                TerminalUiState(
+                    market = market,
+                    sources = sources,
+                    health = health,
+                    running = running,
+                    freshness = DataFreshnessEvaluator.evaluate(sources, running),
+                )
             }.collect(_uiState)
         }
         appScope.launch(Dispatchers.IO) {

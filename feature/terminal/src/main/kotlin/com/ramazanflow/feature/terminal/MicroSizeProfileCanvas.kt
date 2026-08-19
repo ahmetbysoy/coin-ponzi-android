@@ -11,11 +11,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -23,12 +26,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.ramazanflow.core.model.MicroSizeProfile
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 
 @Composable
 fun MicroSizeProfileCanvas(
     profile: MicroSizeProfile,
     modifier: Modifier = Modifier,
+    reducedMotion: Boolean = false,
 ) {
     require(profile.buckets.size == 60) { "Micro profile must contain exactly 60 buckets" }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -37,29 +42,45 @@ fun MicroSizeProfileCanvas(
     val sell = remember { FloatArray(60) }
     var frameTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, reducedMotion) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (isActive) {
-                withFrameMillis { frame ->
+            if (reducedMotion) {
+                snapshotFlow { target.revision }.collect { revision ->
                     val current = target
                     val denominator = current.maxVolumeMicros.coerceAtLeast(1L).toFloat()
-                    var dirty = false
                     for (index in 0 until 60) {
-                        val targetBuy = current.buckets[index].buyNotionalMicros / denominator
-                        val targetSell = current.buckets[index].sellNotionalMicros / denominator
-                        val buyDiff = targetBuy - buy[index]
-                        val sellDiff = targetSell - sell[index]
-                        if (abs(buyDiff) > .001f) { buy[index] += buyDiff * .14f; dirty = true } else buy[index] = targetBuy
-                        if (abs(sellDiff) > .001f) { sell[index] += sellDiff * .14f; dirty = true } else sell[index] = targetSell
+                        buy[index] = current.buckets[index].buyNotionalMicros / denominator
+                        sell[index] = current.buckets[index].sellNotionalMicros / denominator
                     }
-                    if (dirty) frameTick = frame
+                    frameTick = revision
+                }
+            } else {
+                while (isActive) {
+                    withFrameMillis { frame ->
+                        val current = target
+                        val denominator = current.maxVolumeMicros.coerceAtLeast(1L).toFloat()
+                        var dirty = false
+                        for (index in 0 until 60) {
+                            val targetBuy = current.buckets[index].buyNotionalMicros / denominator
+                            val targetSell = current.buckets[index].sellNotionalMicros / denominator
+                            val buyDiff = targetBuy - buy[index]
+                            val sellDiff = targetSell - sell[index]
+                            if (abs(buyDiff) > .001f) { buy[index] += buyDiff * .14f; dirty = true } else buy[index] = targetBuy
+                            if (abs(sellDiff) > .001f) { sell[index] += sellDiff * .14f; dirty = true } else sell[index] = targetSell
+                        }
+                        if (dirty) frameTick = frame
+                    }
                 }
             }
         }
     }
 
     Canvas(
-        modifier = modifier.fillMaxWidth().height(390.dp).background(TerminalPanel),
+        modifier = modifier
+            .semantics { contentDescription = "Alış ve satış taraflarını gösteren 60 kovalı logaritmik işlem büyüklüğü profili" }
+            .fillMaxWidth()
+            .height(390.dp)
+            .background(TerminalPanel),
     ) {
         @Suppress("UNUSED_EXPRESSION") frameTick
         val labelWidth = size.width * .19f
