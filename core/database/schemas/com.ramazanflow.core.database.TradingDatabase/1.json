@@ -1,0 +1,65 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "c164ecdb4263be0b3617b93a2bacb01b",
+    "entities": [
+      {
+        "tableName": "flow_aggregates",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`symbol` TEXT NOT NULL, `bucketStart` INTEGER NOT NULL, `buyNotionalMicros` INTEGER NOT NULL, `sellNotionalMicros` INTEGER NOT NULL, `tradeCount` INTEGER NOT NULL, `vwapMicros` INTEGER NOT NULL, PRIMARY KEY(`symbol`, `bucketStart`))",
+        "fields": [
+          {
+            "fieldPath": "symbol",
+            "columnName": "symbol",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bucketStart",
+            "columnName": "bucketStart",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "buyNotionalMicros",
+            "columnName": "buyNotionalMicros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sellNotionalMicros",
+            "columnName": "sellNotionalMicros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tradeCount",
+            "columnName": "tradeCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vwapMicros",
+            "columnName": "vwapMicros",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "symbol",
+            "bucketStart"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c164ecdb4263be0b3617b93a2bacb01b')"
+    ]
+  }
+}
